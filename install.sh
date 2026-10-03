@@ -19,6 +19,9 @@ REPO="https://github.com/liveseongho/dotfiles.git"
 OS="$(uname -s)"
 MIN_PYTHON_VERSION="3.7"
 
+# No-sudo installs (zsh → ~/.local/bin, fzf → ~/.fzf/bin) aren't on PATH under curl | bash
+export PATH="$HOME/.local/bin:$HOME/.fzf/bin:$PATH"
+
 # ========== Colors ==========
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -114,6 +117,31 @@ setup_repo() {
 }
 
 # ========== Module: deps ==========
+# Root, passwordless sudo, or an admin-group member. Anyone else would only get
+# a password prompt that sudo rejects (and logs) on shared servers.
+can_sudo() {
+  [ "$(id -u)" -eq 0 ] && return 0
+  command -v sudo &>/dev/null || return 1
+  sudo -n true 2>/dev/null || id -nG | grep -qwE 'sudo|wheel|admin'
+}
+
+install_packages() {
+  local sudo=""
+  [ "$(id -u)" -eq 0 ] || sudo="sudo"
+  if command -v apt-get &>/dev/null; then
+    $sudo apt-get update -qq && $sudo apt-get install -y -qq "$@"
+  elif command -v yum &>/dev/null; then
+    $sudo yum install -y "$@"
+  elif command -v pacman &>/dev/null; then
+    $sudo pacman -S --noconfirm "$@"
+  elif command -v apk &>/dev/null; then
+    $sudo apk add --no-cache "$@"
+  else
+    err "Unknown package manager. Please install manually: $*"
+    return 1
+  fi
+}
+
 install_deps() {
   header "Dependencies"
 
@@ -140,22 +168,22 @@ install_deps() {
       missing="$missing python3"
     fi
 
-    if [ -n "$missing" ]; then
-      info "Installing:$missing"
-      if command -v apt-get &>/dev/null; then
-        sudo apt-get update -qq && sudo apt-get install -y -qq $missing
-      elif command -v yum &>/dev/null; then
-        sudo yum install -y $missing
-      elif command -v pacman &>/dev/null; then
-        sudo pacman -S --noconfirm $missing
-      elif command -v apk &>/dev/null; then
-        apk add --no-cache $missing
-      else
-        err "Unknown package manager. Please install manually:$missing"
-        return 1
-      fi
-    else
+    if [ -z "$missing" ]; then
       ok "All dependencies installed"
+    elif can_sudo; then
+      info "Installing:$missing"
+      install_packages $missing || warn "Package install failed:$missing"
+    else
+      warn "No sudo — skipping package manager for:$missing"
+    fi
+
+    # No sudo: static zsh in ~/.local/bin (https://github.com/romkatv/zsh-bin)
+    if ! command -v zsh &>/dev/null; then
+      info "Installing zsh → $HOME/.local/bin/zsh (zsh-bin, no sudo)"
+      sh -c "$(curl -fsSL https://raw.githubusercontent.com/romkatv/zsh-bin/master/install)" "" \
+        -d "$HOME/.local" -e no -q
+      command -v zsh &>/dev/null || { err "Could not install zsh — install it manually and re-run"; return 1; }
+      ok "zsh ($HOME/.local/bin/zsh)"
     fi
   fi
 
@@ -177,7 +205,12 @@ install_deps() {
   # ── Oh My Zsh ──
   if [ ! -d "$HOME/.oh-my-zsh" ]; then
     info "Installing Oh My Zsh..."
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+    local had_zshrc=0
+    if [ -e "$HOME/.zshrc" ] || [ -L "$HOME/.zshrc" ]; then had_zshrc=1; fi
+    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc
+    # ~/.zshrc comes from the symlinks module; drop the OMZ template, or it
+    # gets migrated to ~/.zshrc.local and loads Oh My Zsh a second time
+    [ "$had_zshrc" = 1 ] || rm -f "$HOME/.zshrc"
   else
     ok "Oh My Zsh"
   fi
@@ -692,7 +725,7 @@ case "${1:-}" in
     echo "Note: omz, plugins, p10k, fonts are installed as part of 'deps'"
     echo ""
     echo "Requirements:"
-    echo "  - git, curl, zsh (auto-installed on Linux)"
+    echo "  - git, curl, zsh (auto-installed on Linux; zsh → ~/.local/bin without sudo)"
     echo "  - Python >= $MIN_PYTHON_VERSION (optional, for font check)"
     ;;
   *)

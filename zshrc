@@ -7,11 +7,17 @@ if [ -z "$ZSH_VERSION" ]; then
 fi
 
 # ========== Fix fpath if zsh standard functions are missing ==========
-if ! (( $fpath[(I)/usr/share/zsh/*/functions] )); then
-  local _zsh_funcs="/usr/share/zsh/${ZSH_VERSION}/functions"
-  [[ -d "$_zsh_funcs" ]] && fpath=("$_zsh_funcs" $fpath)
-  unset _zsh_funcs
-fi
+# Lmod exports FPATH (for ksh), which replaces zsh's default fpath when bash
+# execs zsh — compinit, add-zsh-hook, is-at-least then fail to load. Restore the
+# defaults from a clean instance of this zsh (works for /usr, Debian, ~/.local).
+() {
+  local -a found
+  found=(${^fpath}/compinit(N))
+  (( $#found )) && return
+  local zsh_bin=${${:-/proc/$$/exe}:A}
+  [[ -x $zsh_bin ]] || zsh_bin=zsh
+  fpath=(${(f)"$(env -u FPATH $zsh_bin -fc 'print -rl -- $fpath')"} $fpath)
+}
 
 # Tab display: match vim's tabstop=4 (must be before p10k instant prompt)
 tabs 4 2>/dev/null

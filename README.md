@@ -124,7 +124,7 @@ MesloLGS NF is auto-installed by the `fonts` module. If symbols look broken, set
 | git, curl, zsh | Auto-installed on Linux |
 | Python >= 3.7 | Optional (for font symbol check) |
 | Homebrew | Auto-installed on macOS |
-| sudo | Not required on macOS; optional on Linux |
+| sudo | Not required on macOS; optional on Linux (without it, zsh goes to `~/.local/bin` via [zsh-bin](https://github.com/romkatv/zsh-bin)) |
 
 ## Uninstall
 
