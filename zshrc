@@ -78,8 +78,11 @@ alias ll='ls -la'
 alias la='ls -A'
 alias l='ls -CF'
 alias gs='git status'
-alias sq='squeue'
-alias si='sinfo'
+# my own jobs / nodes in color (bin/slurm-color)
+alias squeue='slurm-color squeue'
+alias sinfo='slurm-color sinfo'
+alias sq='slurm-color squeue'
+alias si='slurm-color sinfo'
 alias ta='tmux attach -t'
 alias tn='tmux new -s'
 

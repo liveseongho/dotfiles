@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# squeue / sinfo with my own jobs and nodes in color
+# Usage: slurm-color squeue|sinfo [options]
+#   squeue: rows whose USER is me are colored; NAME is 24 and USER 16 wide
+#   sinfo:  under each row, one row per user with nodes in it: "theirs/total"
+#           nodes and the list of theirs; my row comes first, in color
+# Piped or redirected output is the plain command's, untouched.
+
+cmd="${1:-}"
+case "$cmd" in
+  squeue|sinfo) shift ;;
+  *) echo "Usage: slurm-color squeue|sinfo [options]" >&2; exit 2 ;;
+esac
+
+[ -t 1 ] || exec "$cmd" "$@"
+
+set -o pipefail
+me="$(id -un)"
+color=$'\033[1;32m'  # bold green
+reset=$'\033[0m'
+
+if [ "$cmd" = squeue ]; then
+  # the default columns with wider NAME (8 -> 24) and USER (8 -> 16);
+  # squeue itself ignores this when -l, -o, -O, -s or --start sets the columns
+  export SQUEUE_FORMAT="${SQUEUE_FORMAT:-%.18i %.9P %.24j %.16u %.2t %.10M %.6D %R}"
+  squeue "$@" | LC_ALL=C awk -v me="$me" -v on="$color" -v off="$reset" '
+    # the word of the line that covers position p
+    function word_at(line, p,   s, e) {
+      if (substr(line, p, 1) ~ /^ ?$/) return ""
+      for (s = p; s > 1 && substr(line, s - 1, 1) != " "; s--);
+      for (e = p; e < length(line) && substr(line, e + 1, 1) != " "; e++);
+      return substr(line, s, e - s + 1)
+    }
+    # squeue cuts names to the column width (16 here, 8 with -l)
+    function is_me(w) {
+      return w == me || (length(w) >= 8 && index(me, w) == 1)
+    }
+    match($0, /(^| )USER( |$)/) {
+      left = RSTART + (substr($0, RSTART, 1) == " "); right = left + 3
+      print; next
+    }
+    left && (is_me(word_at($0, right)) || is_me(word_at($0, left))) {
+      print on $0 off; next
+    }
+    { print }
+  '
+else
+  # one line per user: name, nodes of all their jobs (pending jobs have none)
+  users="$(squeue -h -o '%u %N' 2>/dev/null | awk '
+    NF == 2 { l[$1] = l[$1] (l[$1] == "" ? "" : ",") $2 }
+    END { for (u in l) print u, l[u] }')"
+  sinfo "$@" | users="$users" LC_ALL=C awk -v me="$me" -v on="$color" -v off="$reset" '
+    function expand(list, out,   c, h, n) {
+      c = "scontrol show hostnames \"" list "\""
+      while ((c | getline h) > 0) out[++n] = h
+      close(c)
+      return n + 0
+    }
+    function compress(list,   c, h) {
+      c = "scontrol show hostlist \"" list "\""
+      if ((c | getline h) <= 0) h = list
+      close(c)
+      return h
+    }
+    # the part of the row that user u has, in its columns: "  └ u   n/total  state nodes"
+    function user_row(mark, u, n, total, list,   s, pad) {
+      s = n "/" total
+      pad = cnt_end - 4 - length(u) - length(s)
+      return sprintf("  %s %s%" (pad > 1 ? pad : 1) "s%s", mark, u, "", s) \
+             substr($0, cnt_end + 1, list_at - cnt_end - 1) compress(list)
+    }
+    # me first, then the most nodes, then by name
+    function before(u, v) {
+      if (u == me || v == me) return u == me
+      return cnt[u] != cnt[v] ? cnt[u] > cnt[v] : u < v
+    }
+    BEGIN {
+      nu = split(ENVIRON["users"], line, "\n")
+      for (i = 1; i <= nu; i++) {
+        split(line[i], f, " ")
+        k = expand(f[2], m)
+        for (j = 1; j <= k; j++)
+          if (!((m[j], f[1]) in has)) {
+            has[m[j], f[1]] = 1
+            owners[m[j]] = owners[m[j]] " " f[1]
+          }
+      }
+    }
+    /(^| )NODELIST *$/ || /^NODELIST / {
+      last = ($0 !~ /^NODELIST /); header = 1
+      cnt_end = match($0, /(^| )NODES /) ? RSTART + RLENGTH - 2 : 0
+      print; next
+    }
+    !header || NF == 0 { print; next }
+    {
+      list = last ? $NF : $1
+      if (list !~ /^[A-Za-z0-9_.,\[\]-]+$/) { print; next }
+      n = expand(list, node)
+      split("", cnt); split("", nodes); k = 0
+      for (i = 1; i <= n; i++) {
+        c = split(owners[node[i]], f, " ")
+        for (j = 1; j <= c; j++) {
+          u = f[j]
+          if (!cnt[u]++) {
+            who[++k] = u; nodes[u] = node[i]
+          } else nodes[u] = nodes[u] "," node[i]
+        }
+      }
+      if (!k) { print; next }
+      # is there a column with the plain node count?
+      counted = last && cnt_end && match(substr($0, 1, cnt_end), /[0-9]+$/) && substr($0, RSTART, RLENGTH) + 0 == n
+      if (!counted) { print (cnt[me] == n ? on $0 off : $0); next }  # sinfo -N: one node a row
+      print
+      match($0, /[^ ]+ *$/); list_at = RSTART
+      for (i = 2; i <= k; i++) {
+        u = who[i]
+        for (j = i - 1; j >= 1 && before(u, who[j]); j--) who[j + 1] = who[j]
+        who[j + 1] = u
+      }
+      for (i = 1; i <= k; i++) {
+        u = who[i]
+        s = user_row(i < k ? "├" : "└", u, cnt[u], n, nodes[u])
+        print (u == me ? on s off : s)
+      }
+    }
+  '
+fi

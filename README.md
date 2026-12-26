@@ -111,8 +111,8 @@ MesloLGS NF is auto-installed by the `fonts` module. If symbols look broken, set
 | Alias | Command |
 |-------|---------|
 | `gs` | `git status` |
-| `sq` | `squeue` |
-| `si` | `sinfo` |
+| `sq`, `squeue` | `squeue`, my jobs in color |
+| `si`, `sinfo` | `sinfo`, with a row per user (nodes/total), mine in color |
 | `ta` | `tmux attach -t` |
 | `tn` | `tmux new -s` |
 
