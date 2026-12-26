@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # squeue / sinfo with my own jobs and nodes in color
 # Usage: slurm-color squeue|sinfo [options]
-#   squeue: rows whose USER is me are colored; NAME is 24 and USER 16 wide
+#   squeue: rows whose USER is me are colored; NAME is 24 and USER 16 wide,
+#           and TIME_LIMIT is added
 #   sinfo:  under each row, one row per user with nodes in it: "theirs/total"
-#           nodes and the list of theirs; my row comes first, in color
+#           nodes and the list of theirs; my row comes first, in color.
+#           No TIMELIMIT column
 # Piped or redirected output is the plain command's, untouched.
 
 cmd="${1:-}"
@@ -20,9 +22,9 @@ color=$'\033[1;32m'  # bold green
 reset=$'\033[0m'
 
 if [ "$cmd" = squeue ]; then
-  # the default columns with wider NAME (8 -> 24) and USER (8 -> 16);
+  # the default columns plus TIME_LIMIT, with wider NAME (8 -> 24) and USER (8 -> 16);
   # squeue itself ignores this when -l, -o, -O, -s or --start sets the columns
-  export SQUEUE_FORMAT="${SQUEUE_FORMAT:-%.18i %.9P %.24j %.16u %.2t %.10M %.6D %R}"
+  export SQUEUE_FORMAT="${SQUEUE_FORMAT:-%.18i %.9P %.24j %.16u %.2t %.10M %.12l %.6D %R}"
   squeue "$@" | LC_ALL=C awk -v me="$me" -v on="$color" -v off="$reset" '
     # the word of the line that covers position p
     function word_at(line, p,   s, e) {
@@ -45,6 +47,14 @@ if [ "$cmd" = squeue ]; then
     { print }
   '
 else
+  # the default columns without TIMELIMIT, and PARTITION wider (9 -> 14) for the
+  # user names below it. Unlike squeue, sinfo would let this replace the columns
+  # of -l, so not with -l
+  long=
+  for arg in "$@"; do
+    [[ $arg =~ ^(--long|-[adehNrRsTv]*l[a-zA-Z]*)$ ]] && long=1
+  done
+  [ -n "$long" ] || export SINFO_FORMAT="${SINFO_FORMAT:-%14P %.5a %.6D %.6t %N}"
   # one line per user: name, nodes of all their jobs (pending jobs have none)
   users="$(squeue -h -o '%u %N' 2>/dev/null | awk '
     NF == 2 { l[$1] = l[$1] (l[$1] == "" ? "" : ",") $2 }
@@ -63,11 +73,13 @@ else
       return h
     }
     # the part of the row that user u has, in its columns: "  └ u   n/total  state nodes"
-    function user_row(mark, u, n, total, list,   s, pad) {
+    function user_row(mark, u, n, total, list,   s, pad, rest) {
       s = n "/" total
       pad = cnt_end - 4 - length(u) - length(s)
-      return sprintf("  %s %s%" (pad > 1 ? pad : 1) "s%s", mark, u, "", s) \
-             substr($0, cnt_end + 1, list_at - cnt_end - 1) compress(list)
+      rest = substr($0, cnt_end + 1, list_at - cnt_end - 1)
+      # a long name: take the room from the blanks before the state
+      for (; pad < 1 && rest ~ /^  /; pad++) rest = substr(rest, 2)
+      return sprintf("  %s %s%" (pad > 1 ? pad : 1) "s%s", mark, u, "", s) rest compress(list)
     }
     # me first, then the most nodes, then by name
     function before(u, v) {
